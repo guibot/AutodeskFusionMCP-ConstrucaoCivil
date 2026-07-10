@@ -434,6 +434,50 @@ def add_bodies(parent_comp, nome, bodies):
     return comp
 
 
+# ---------------------------------------------------------------- exportar
+
+def exportar_json(caminho, incluir_stats=True):
+    """Exporta a arvore de componentes (como no browser do Fusion) para JSON.
+    Cada assembly e uma seccao com a lista de items; folhas com corpos levam
+    contagens (inteiras/cortadas/equivalentes, ref = maior corpo)."""
+    import json
+
+    def stats(comp):
+        vols = [b.volume for b in comp.bRepBodies]
+        ref = max(vols)
+        inteiras = sum(1 for v in vols if v >= 0.985 * ref)
+        return {
+            "pecas": len(vols),
+            "inteiras": inteiras,
+            "cortadas": len(vols) - inteiras,
+            "volume_cm3": round(sum(vols), 1),
+            "equivalentes": round(sum(vols) / ref, 2),
+        }
+
+    def no(occ):
+        comp = occ.component
+        node = {"nome": comp.name}
+        if comp.bRepBodies.count:
+            node["corpos"] = comp.bRepBodies.count
+            if incluir_stats:
+                node.update(stats(comp))
+        filhos = [no(k) for k in occ.childOccurrences]
+        if filhos:
+            node["items"] = filhos
+        return node
+
+    root = _design().rootComponent
+    arvore = {"nome": root.name}
+    if root.bRepBodies.count:
+        arvore["corpos"] = root.bRepBodies.count
+    arvore["items"] = [no(o) for o in root.occurrences]
+
+    with open(caminho, "w", encoding="utf-8") as f:
+        json.dump(arvore, f, ensure_ascii=False, indent=2)
+    print(f"exportado: {caminho}")
+    return arvore
+
+
 # ---------------------------------------------------------------- inventario
 
 def inventario(keywords=("Lambrim", "OSB", "Rocha", "Vigas", "Tela", "SubTelha",
