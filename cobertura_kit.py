@@ -517,6 +517,119 @@ def exportar_json(caminho, incluir_stats=True, ignorar=(), apenas=None,
     return arvore
 
 
+def exportar_componentes_json(caminho, projeto=None, ignorar=(), so_visiveis=False,
+                              materiais=None, densidades_kg_m3=None, notas=None):
+    """Export plano no schema "componentes-v1".
+
+    {
+      "schema": "componentes-v1", "projeto": ..., "data": "YYYY-MM-DD",
+      "origem": "Fusion MCP",
+      "componentes": [
+        {"nome", "quantidade", "unidade": "un", "grupo": "A/B",
+         "cortadas", "area_m2", "dimensoes": {comprimento_mm, largura_mm, altura_mm},
+         "material", "peso_kg", "notas"}
+      ]
+    }
+
+    Campos sem valor fiavel ficam ausentes (nunca "" nem 0).
+    materiais / densidades_kg_m3 / notas: dicionarios opcionais {substring do nome: valor}.
+    """
+    import json, datetime
+
+    def lookup(dic, nome):
+        if not dic:
+            return None
+        for k, v in dic.items():
+            if k in nome:
+                return v
+        return None
+
+    def dimensoes_ref(comp):
+        # peca de referencia = maior corpo; so para pecas simples (<=10 faces)
+        ref = max(comp.bRepBodies, key=lambda b: b.volume)
+        if ref.faces.count > 10:
+            return None, ref
+        face = max(ref.faces, key=lambda f: f.area)
+        try:
+            pr = face.evaluator.parametricRange()
+            du = abs(pr.maxPoint.x - pr.minPoint.x)
+            dv = abs(pr.maxPoint.y - pr.minPoint.y)
+        except Exception:
+            return None, ref
+        esp = ref.volume / face.area
+        comp_mm = round(max(du, dv) * 10, 1)
+        larg_mm = round(min(du, dv) * 10, 1)
+        alt_mm = round(esp * 10, 1)
+        return {"comprimento_mm": comp_mm, "largura_mm": larg_mm,
+                "altura_mm": alt_mm}, ref
+
+    def area_m2(comp):
+        tot = 0.0
+        for b in comp.bRepBodies:
+            if b.faces.count > 10:
+                tot += b.area / 2.0
+            else:
+                tot += max((f.area for f in b.faces), default=0.0)
+        return round(tot / 10000.0, 2)
+
+    componentes = []
+
+    def walk(occ, caminho_grupo):
+        comp = occ.component
+        if comp.name in ignorar:
+            return
+        if so_visiveis and not occ.isLightBulbOn:
+            return
+        if comp.bRepBodies.count:
+            vols = [b.volume for b in comp.bRepBodies]
+            refv = max(vols)
+            cortadas = sum(1 for v in vols if v < 0.985 * refv)
+            item = {"nome": comp.name, "quantidade": len(vols), "unidade": "un"}
+            if caminho_grupo:
+                item["grupo"] = caminho_grupo
+            if cortadas:
+                item["cortadas"] = cortadas
+            item["area_m2"] = area_m2(comp)
+            dims, ref = dimensoes_ref(comp)
+            if dims:
+                item["dimensoes"] = dims
+            mat = lookup(materiais, comp.name)
+            if mat:
+                item["material"] = mat
+            rho = lookup(densidades_kg_m3, comp.name)
+            if rho:
+                item["peso_kg"] = round(sum(vols) / 1e6 * rho, 1)
+            nt = lookup(notas, comp.name)
+            if nt:
+                item["notas"] = nt
+            componentes.append(item)
+        if comp.meshBodies.count:
+            item = {"nome": comp.name, "quantidade": comp.meshBodies.count,
+                    "unidade": "un", "notas": "corpos mesh importados"}
+            if caminho_grupo:
+                item["grupo"] = caminho_grupo
+            componentes.append(item)
+        sub = caminho_grupo + "/" + comp.name if caminho_grupo else comp.name
+        for k in occ.childOccurrences:
+            walk(k, sub)
+
+    root = _design().rootComponent
+    for o in root.occurrences:
+        walk(o, "")
+
+    doc = {
+        "schema": "componentes-v1",
+        "projeto": projeto or root.name,
+        "data": datetime.date.today().isoformat(),
+        "origem": "Fusion MCP",
+        "componentes": componentes,
+    }
+    with open(caminho, "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False, indent=2)
+    print(f"exportado: {caminho} ({len(componentes)} componentes)")
+    return doc
+
+
 # ---------------------------------------------------------------- inventario
 
 def inventario(keywords=("Lambrim", "OSB", "Rocha", "Vigas", "Tela", "SubTelha",
