@@ -572,84 +572,58 @@ def exportar_componentes_json(caminho, projeto=None, ignorar=(), so_visiveis=Fal
                 tot += max((f.area for f in b.faces), default=0.0)
         return round(tot / 10000.0, 2)
 
-    def item_de(comp):
-        vols = [b.volume for b in comp.bRepBodies]
-        refv = max(vols)
-        cortadas = sum(1 for v in vols if v < 0.985 * refv)
-        item = {"nome": comp.name, "quantidade": len(vols), "unidade": "un"}
-        if cortadas:
-            item["cortadas"] = cortadas
-        item["area_m2"] = area_m2(comp)
-        dims, _ = dimensoes_ref(comp)
-        if dims:
-            item["dimensoes"] = dims
-        mat = lookup(materiais, comp.name)
-        if mat:
-            item["material"] = mat
-        nt = lookup(notas, comp.name)
-        if nt:
-            item["notas"] = nt
-        return item
+    componentes = []
 
-    def seccao(occ):
-        """devolve (componente_folha, assembly) — um deles None"""
+    def walk(occ, caminho_grupo):
         comp = occ.component
         if comp.name in ignorar:
-            return None, None
+            return
         if so_visiveis and not occ.isLightBulbOn:
-            return None, None
-        filhos_comp = []
-        filhos_asm = []
-        for k in occ.childOccurrences:
-            fc, fa = seccao(k)
-            if fc:
-                filhos_comp.append(fc)
-            if fa:
-                filhos_asm.append(fa)
-        itens_proprios = []
+            return
         if comp.bRepBodies.count:
-            itens_proprios.append(item_de(comp))
+            vols = [b.volume for b in comp.bRepBodies]
+            refv = max(vols)
+            cortadas = sum(1 for v in vols if v < 0.985 * refv)
+            item = {"nome": comp.name, "quantidade": len(vols), "unidade": "un"}
+            if caminho_grupo:
+                item["grupo"] = caminho_grupo
+            if cortadas:
+                item["cortadas"] = cortadas
+            item["area_m2"] = area_m2(comp)
+            dims, ref = dimensoes_ref(comp)
+            if dims:
+                item["dimensoes"] = dims
+            mat = lookup(materiais, comp.name)
+            if mat:
+                item["material"] = mat
+            nt = lookup(notas, comp.name)
+            if nt:
+                item["notas"] = nt
+            componentes.append(item)
         if comp.meshBodies.count:
-            itens_proprios.append({"nome": comp.name, "quantidade": comp.meshBodies.count,
-                                   "unidade": "un", "notas": "corpos mesh importados"})
-        if filhos_comp or filhos_asm:
-            # e uma assembly (seccao)
-            asm = {"nome": comp.name, "componentes": itens_proprios + filhos_comp}
-            if filhos_asm:
-                asm["assemblies"] = filhos_asm
-            return None, asm
-        if len(itens_proprios) == 1:
-            return itens_proprios[0], None
-        if itens_proprios:
-            return None, {"nome": comp.name, "componentes": itens_proprios}
-        return None, None
+            item = {"nome": comp.name, "quantidade": comp.meshBodies.count,
+                    "unidade": "un", "notas": "corpos mesh importados"}
+            if caminho_grupo:
+                item["grupo"] = caminho_grupo
+            componentes.append(item)
+        sub = caminho_grupo + "/" + comp.name if caminho_grupo else comp.name
+        for k in occ.childOccurrences:
+            walk(k, sub)
 
     root = _design().rootComponent
-    top_comp, top_asm = [], []
     for o in root.occurrences:
-        fc, fa = seccao(o)
-        if fc:
-            top_comp.append(fc)
-        if fa:
-            top_asm.append(fa)
+        walk(o, "")
 
     doc = {
         "schema": "componentes-v1",
         "projeto": projeto or root.name,
         "data": datetime.date.today().isoformat(),
         "origem": "Fusion MCP",
-        "assemblies": top_asm,
-        "componentes": top_comp,
+        "componentes": componentes,
     }
-    def contar(d):
-        n = len(d.get("componentes", []))
-        for a in d.get("assemblies", []):
-            n += contar(a)
-        return n
-
     with open(caminho, "w", encoding="utf-8") as f:
         json.dump(doc, f, ensure_ascii=False, indent=2)
-    print(f"exportado: {caminho} ({contar(doc)} componentes)")
+    print(f"exportado: {caminho} ({len(componentes)} componentes)")
     return doc
 
 
