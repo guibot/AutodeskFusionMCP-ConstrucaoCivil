@@ -436,10 +436,18 @@ def add_bodies(parent_comp, nome, bodies):
 
 # ---------------------------------------------------------------- exportar
 
-def exportar_json(caminho, incluir_stats=True):
+def exportar_json(caminho, incluir_stats=True, ignorar=(), apenas=None,
+                  expandir_corpos=(), so_visiveis=False):
     """Exporta a arvore de componentes (como no browser do Fusion) para JSON.
-    Cada assembly e uma seccao com a lista de items; folhas com corpos levam
-    contagens (inteiras/cortadas/equivalentes, ref = maior corpo)."""
+
+    caminho          — ficheiro .json de destino
+    incluir_stats    — contagens (inteiras/cortadas/equivalentes) nas folhas com corpos
+    ignorar          — nomes de componentes a podar (a subarvore inteira sai do export)
+    apenas           — se dado, whitelist do 1o nivel: so estas assemblies entram
+    expandir_corpos  — nomes de componentes cujos corpos (BRep e mesh) sao listados
+                       um a um como items (para assemblies de objetos importados)
+    so_visiveis      — salta occurrences com a lampada desligada (guias escondidos)
+    """
     import json
 
     def stats(comp):
@@ -454,14 +462,33 @@ def exportar_json(caminho, incluir_stats=True):
             "equivalentes": round(sum(vols) / ref, 2),
         }
 
+    def corpos_como_items(comp):
+        items = []
+        for b in comp.bRepBodies:
+            items.append({"nome": b.name, "tipo": "solido",
+                          "volume_cm3": round(b.volume, 1)})
+        for m in comp.meshBodies:
+            items.append({"nome": m.name, "tipo": "mesh"})
+        return items
+
     def no(occ):
         comp = occ.component
+        if comp.name in ignorar:
+            return None
+        if so_visiveis and not occ.isLightBulbOn:
+            return None
         node = {"nome": comp.name}
+        if comp.name in expandir_corpos:
+            node["items"] = corpos_como_items(comp)
+            return node
         if comp.bRepBodies.count:
             node["corpos"] = comp.bRepBodies.count
             if incluir_stats:
                 node.update(stats(comp))
+        if comp.meshBodies.count:
+            node["corpos_mesh"] = comp.meshBodies.count
         filhos = [no(k) for k in occ.childOccurrences]
+        filhos = [f for f in filhos if f]
         if filhos:
             node["items"] = filhos
         return node
@@ -470,7 +497,14 @@ def exportar_json(caminho, incluir_stats=True):
     arvore = {"nome": root.name}
     if root.bRepBodies.count:
         arvore["corpos"] = root.bRepBodies.count
-    arvore["items"] = [no(o) for o in root.occurrences]
+    tops = []
+    for o in root.occurrences:
+        if apenas is not None and o.component.name not in apenas:
+            continue
+        n = no(o)
+        if n:
+            tops.append(n)
+    arvore["items"] = tops
 
     with open(caminho, "w", encoding="utf-8") as f:
         json.dump(arvore, f, ensure_ascii=False, indent=2)
