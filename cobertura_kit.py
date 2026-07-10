@@ -450,23 +450,32 @@ def exportar_json(caminho, incluir_stats=True, ignorar=(), apenas=None,
     """
     import json
 
+    def area_corpo(b):
+        # area util de uma peca:
+        #  - pecas simples (caixas, telhas): a maior face (o "plano" da placa)
+        #  - pecas complexas (onduladas, unioes): metade da superficie total
+        #    (~area desenvolvida do material)
+        if b.faces.count > 10:
+            return b.area / 2.0
+        return max((f.area for f in b.faces), default=0.0)
+
     def stats(comp):
         vols = [b.volume for b in comp.bRepBodies]
         ref = max(vols)
         inteiras = sum(1 for v in vols if v >= 0.985 * ref)
+        area = sum(area_corpo(b) for b in comp.bRepBodies) / 10000.0  # cm2 -> m2
         return {
             "pecas": len(vols),
             "inteiras": inteiras,
             "cortadas": len(vols) - inteiras,
-            "volume_cm3": round(sum(vols), 1),
-            "equivalentes": round(sum(vols) / ref, 2),
+            "area_m2": round(area, 2),
         }
 
     def corpos_como_items(comp):
         items = []
         for b in comp.bRepBodies:
             items.append({"nome": b.name, "tipo": "solido",
-                          "volume_cm3": round(b.volume, 1)})
+                          "area_m2": round(area_corpo(b) / 10000.0, 2)})
         for m in comp.meshBodies:
             items.append({"nome": m.name, "tipo": "mesh"})
         return items
@@ -481,10 +490,8 @@ def exportar_json(caminho, incluir_stats=True, ignorar=(), apenas=None,
         if comp.name in expandir_corpos:
             node["items"] = corpos_como_items(comp)
             return node
-        if comp.bRepBodies.count:
-            node["corpos"] = comp.bRepBodies.count
-            if incluir_stats:
-                node.update(stats(comp))
+        if comp.bRepBodies.count and incluir_stats:
+            node.update(stats(comp))
         if comp.meshBodies.count:
             node["corpos_mesh"] = comp.meshBodies.count
         filhos = [no(k) for k in occ.childOccurrences]
@@ -495,8 +502,6 @@ def exportar_json(caminho, incluir_stats=True, ignorar=(), apenas=None,
 
     root = _design().rootComponent
     arvore = {"nome": root.name}
-    if root.bRepBodies.count:
-        arvore["corpos"] = root.bRepBodies.count
     tops = []
     for o in root.occurrences:
         if apenas is not None and o.component.name not in apenas:
