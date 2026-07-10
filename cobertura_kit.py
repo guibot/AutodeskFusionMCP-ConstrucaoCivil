@@ -518,7 +518,7 @@ def exportar_json(caminho, incluir_stats=True, ignorar=(), apenas=None,
 
 
 def exportar_componentes_json(caminho, projeto=None, ignorar=(), so_visiveis=False,
-                              materiais=None, densidades_kg_m3=None, notas=None):
+                              materiais=None, notas=None):
     """Export plano no schema "componentes-v1".
 
     {
@@ -527,12 +527,12 @@ def exportar_componentes_json(caminho, projeto=None, ignorar=(), so_visiveis=Fal
       "componentes": [
         {"nome", "quantidade", "unidade": "un", "grupo": "A/B",
          "cortadas", "area_m2", "dimensoes": {comprimento_mm, largura_mm, altura_mm},
-         "material", "peso_kg", "notas"}
+         "material", "notas"}
       ]
     }
 
     Campos sem valor fiavel ficam ausentes (nunca "" nem 0).
-    materiais / densidades_kg_m3 / notas: dicionarios opcionais {substring do nome: valor}.
+    materiais / notas: dicionarios opcionais {substring do nome: valor}.
     """
     import json, datetime
 
@@ -596,9 +596,6 @@ def exportar_componentes_json(caminho, projeto=None, ignorar=(), so_visiveis=Fal
             mat = lookup(materiais, comp.name)
             if mat:
                 item["material"] = mat
-            rho = lookup(densidades_kg_m3, comp.name)
-            if rho:
-                item["peso_kg"] = round(sum(vols) / 1e6 * rho, 1)
             nt = lookup(notas, comp.name)
             if nt:
                 item["notas"] = nt
